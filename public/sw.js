@@ -1,5 +1,5 @@
 // Opens fast and survives a wobbly signal. Records themselves are never cached: old numbers are worse than none.
-const V = 'cc7cec8e4635', SHELL = ['/', '/app.js', '/backend.js', '/config.js', '/logo.png'];
+const V = '0aeed9803448', SHELL = ['/', '/app.js', '/backend.js', '/config.js', '/logo.png'];
 addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => skipWaiting())));
 addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => clients.claim())));
 addEventListener('fetch', e => {
