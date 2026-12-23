@@ -10,6 +10,7 @@ async function http(path, { method = 'POST', body, token } = {}) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), 15000); let r;
   try { r = await fetch(C.url + path, { method, signal: c.signal, headers: { apikey: C.key, 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }) }
   catch { throw fail('No signal', 'offline') } finally { clearTimeout(t) }
+  if (r.status >= 502) throw fail('The server is having a moment', 'offline', r.status);
   const j = await r.json().catch(() => null); if (!r.ok) throw fail(j?.message || j?.error_description || j?.msg || j?.error || 'Error ' + r.status, j?.code || j?.error_code, r.status); return j;
 }
 const pack = j => ({ a: j.access_token, r: j.refresh_token, x: Date.now() + (j.expires_in - 60) * 1000 });
@@ -17,7 +18,7 @@ let refreshing = null;
 async function token() { const s = S(); if (!s) throw fail('Logged out', 'auth'); if (Date.now() < s.x) return s.a;
   refreshing ??= (async () => { const isUp = s === up; if (!isUp) { const l = store.get(); if (l && l.r !== s.r && Date.now() < l.x) { base = l; return } }
     try { const n = pack(await http('/auth/v1/token?grant_type=refresh_token', { body: { refresh_token: s.r } })); if (isUp) up = n; else store.set(base = n) }
-    catch (e) { if (e.status >= 400 && e.status < 500 && e.status !== 429) { if (isUp) { up = meUp = null } else { base = meBase = null; store.set(null); JK.onout() } throw fail('Logged out', 'auth') } throw e } })().finally(() => refreshing = null);
+    catch (e) { if (e.status >= 400 && e.status < 500 && e.status !== 429) { if (isUp) { up = meUp = null; JK.onup() } else { base = meBase = null; store.set(null); JK.onout() } throw fail('Logged out', 'auth') } throw e } })().finally(() => refreshing = null);
   await refreshing; return S().a }
 const rpc = async (f, a = {}) => http('/rest/v1/rpc/' + f, { body: a, token: await token() });
 const put = (col, id, data, rev) => { const m = cache[col] ??= new Map(), o = m.get(id); if (o && o.rev >= rev) return false; m.set(id, { data, rev }); return true };
@@ -27,16 +28,18 @@ function pull() { return pulling ??= (async () => { const g = gen; try { from ||
   catch (e) { if (e.code === '42501') { JK.onout(); return } if (e.code !== 'auth' && ++fails === 2) JK.onnet(false); throw e } })().finally(() => pulling = null) }
 async function fresh() { gen++; if (pulling) await pulling.catch(() => {}); cache = {}; maxRev = 0; loaded = false; from = ''; await pull(); fire() }
 /* older records, fetched only when a manager looks that far back */
-async function ensure(f) { from ||= ago(40); if (f >= from || !JK.mgr()) return; const g = gen; const rows = await rpc('older', { p_from: f < '2020-01-01' ? '2020-01-01' : f, p_to: from }); if (g !== gen) return; from = f; if (take(rows)) fire() }
+async function ensure(f) { from ||= ago(40); if (f >= from || !JK.mgr()) return; const g = gen; const rows = await rpc('older', { p_from: f < '2020-01-01' ? '2020-01-01' : f, p_to: from }); if (g !== gen) return; if (f < from) from = f; if (take(rows)) fire() }
 const snap = (id, e) => ({ id, exists: !!e, data: () => e && e.data, metadata: { fromCache: !loaded } });
 function query(col, w = [], o = null, n = 1000) {
   const run = () => { let a = [...(cache[col] || new Map())].filter(([, e]) => w.every(([f, p, v]) => { const x = e.data[f]; return p === '>=' ? x >= v : p === '<=' ? x <= v : x === v }));
     if (o) a.sort((x, y) => { const p = x[1].data[o[0]], q = y[1].data[o[0]]; return (p > q ? 1 : p < q ? -1 : 0) * (o[1] === 'desc' ? -1 : 1) }); return a.slice(0, n) };
   const need = () => { if (!DATED[col]) return; const lo = w.find(x => x[1] === '>='); return ensure(lo ? (lo[2].length === 7 ? lo[2] + '-01' : lo[2]) : ago(n * DATED[col])) };
-  const out = a => ({ docs: a.map(([id, e]) => snap(id, e)), metadata: { fromCache: !loaded } });
-  return { where: (f, p, v) => query(col, [...w, [f, p, v]], o, n), orderBy: (f, d) => query(col, w, [f, d], n), limit: k => query(col, w, o, k), async get() { await need(); return out(run()) }, onSnapshot: (f, err) => listen(run, a => f(out(a)), a => a.map(([id, e]) => id + e.rev).join(), need, err) }
+  const out = (a, ok = true) => ({ docs: a.map(([id, e]) => snap(id, e)), metadata: { fromCache: !loaded || !ok } });
+  return { where: (f, p, v) => query(col, [...w, [f, p, v]], o, n), orderBy: (f, d) => query(col, w, [f, d], n), limit: k => query(col, w, o, k), async get() { await need(); return out(run()) }, onSnapshot: f => listen(run, (a, ok) => f(out(a, ok)), a => a.map(([id, e]) => id + e.rev).join(), DATED[col] && need) }
 }
-function listen(run, f, sig, need) { let last = null; const g = () => { if (!loaded) return; const a = run(), s = sig(a); if (s === last) return; last = s; f(a) }; subs.add(g); setTimeout(g); Promise.resolve(need?.()).catch(() => {}); return () => subs.delete(g) }
+function listen(run, f, sig, need) { let last = null, ok = !need, busy = false; const g = () => { if (!loaded) return; const a = run(), s = sig(a) + ok; if (s !== last) { last = s; f(a, ok) } if (!ok) get() };
+  const get = async () => { if (busy) return; busy = true; try { await need(); ok = true } catch { await new Promise(r => setTimeout(r, 4000)) } busy = false; if (subs.has(g)) g() };
+  subs.add(g); setTimeout(g); return () => subs.delete(g) }
 const doc = path => { const [col, id] = path.split('/'), e = () => cache[col]?.get(id); return {
   async get() { if (DATED[col]) await ensure(id.length === 7 ? id + '-01' : id); return snap(id, e()) }, onSnapshot: f => listen(e, x => f(snap(id, x)), x => String(x?.rev || 0)) } };
 const db = { doc, collection: c => query(c), async put(path, patch) { const [c, i] = path.split('/'), j = await rpc('doc_put', { p_col: c, p_id: i, p_patch: patch }); if (put(c, i, j.data, j.rev)) fire() } };
@@ -45,7 +48,7 @@ window.claude = { use: async n => n === 'db' ? (JK.me ? db : null) : n === 'down
 const b64 = s => Uint8Array.from(atob((s + '==='.slice((s.length + 3) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 
 const JK = window.JK = {
-  ready, onnet() {}, onout() {}, get me() { return meUp || meBase }, get base() { return meBase }, get up() { return !!up }, mgr: () => !!(meUp || meBase)?.mgr,
+  ready, onnet() {}, onout() {}, onup() {}, async recheck() { const m = await rpc('me'); if (!m) return JK.onout(); if (up) meUp = m; else meBase = m }, get me() { return meUp || meBase }, get base() { return meBase }, get up() { return !!up }, mgr: () => !!(meUp || meBase)?.mgr,
   async start() { if (!ready || !base) return null; meBase = await rpc('me'); if (!meBase) { await JK.out(); throw fail('That login isn\'t on the team any more.', 'auth') } if (!meBase.must_change) await fresh(); return meBase },
   async login(email, password, elevate) { let s; try { s = pack(await http('/auth/v1/token?grant_type=password', { body: { email: email.trim(), password } })) } catch (e) { throw e.status === 400 ? fail('Wrong email or password.') : e.status === 429 ? fail('Too many goes. Give it a minute.') : e }
     if (!elevate) { store.set(base = s); return JK.start() }

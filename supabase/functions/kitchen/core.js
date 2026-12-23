@@ -18,6 +18,13 @@ export async function handle(b, { uid, me, db, auth, push }) {
   if (b.action === 'notify') return notify(b.id, { me, db, push });
   if (!me.mgr) say(403, 'Management only.');
 
+  // tells everyone with alerts on that the rota is final; once per time it's marked final
+  if (b.action === 'rota') {
+    const w = String(b.week || ''), r = ok(await db.from('docs').select('data').eq('col', 'rota').eq('id', w))[0]?.data; if (!r?.pub) return { sent: 0 };
+    if ((await db.from('notified').insert({ key: 'r:' + w + ':' + r.pub.at })).error) return { sent: 0 };
+    const on = ok(await db.from('docs').select('id,data').eq('col', 'team')).filter(t => !t.data.out && t.id !== me.team_id).map(t => t.id);
+    return { sent: await tell(on, { title: 'The rota\'s up', body: 'Week of ' + day(w) + '. Have a look.' }, { db, push }) };
+  }
   if (b.action === 'list') return { logins: ok(await db.from('members').select('team_id,kind,email,must_change')) };
   if (b.action === 'create') {
     const email = mail(b.email), kitchen = !!b.kitchen, team_id = kitchen ? null : String(b.team_id || '');
@@ -53,9 +60,13 @@ async function notify(id, { me, db, push }) {
   const team = ok(await db.from('docs').select('id,data').eq('col', 'team')), nm = team.find(t => t.id === h.t)?.data.n || 'Someone', when = h.a === h.b ? day(h.a) : day(h.a) + ' to ' + day(h.b);
   const to = h.ok ? [h.t] : team.filter(t => !t.data.out && (t.data.b || t.data.g === 'Management')).map(t => t.id);
   const msg = h.ok ? { title: h.ok.v === 'y' ? 'Time off approved' : 'Time off turned down', body: when + (h.ok.y ? ': ' + h.ok.y : '') } : { title: nm + ' wants time off', body: when + (h.sh ? '. Less than 2 weeks\' notice.' : '') };
+  return { sent: await tell(to, msg, { db, push }) };
+}
+
+async function tell(to, msg, { db, push }) {
+  if (!to.length) return 0;
   const who = ok(await db.from('members').select('user_id').in('team_id', to)).map(m => m.user_id);
-  const subs = who.length ? ok(await db.from('push_subs').select('*').in('user_id', who)) : [];
-  let sent = 0;
-  for (const s of subs) { const r = await push.send(s, JSON.stringify(msg)); if (r === 'gone') await db.from('push_subs').delete().eq('endpoint', s.endpoint); else if (r === 'ok') sent++ }
-  return { sent };
+  const subs = who.length ? ok(await db.from('push_subs').select('*').in('user_id', who)) : [], body = JSON.stringify(msg);
+  const res = await Promise.all(subs.map(async s => { const r = await push.send(s, body); if (r === 'gone') await db.from('push_subs').delete().eq('endpoint', s.endpoint); return r }));
+  return res.filter(r => r === 'ok').length;
 }

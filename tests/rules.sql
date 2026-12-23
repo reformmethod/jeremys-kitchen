@@ -75,6 +75,7 @@ select pg_temp.t('mgr reopens day', true, pg_temp.put('days',:'t','{"lead":null,
 select pg_temp.t('mgr edits rota', true, pg_temp.put('rota',:'mon','{"david_0":"10:00-F","ed":{"by":"x"}}'));
 select pg_temp.t('mgr rota not a Monday', false, pg_temp.put('rota',(:'mon'::date+1)::text,'{"david_0":"OFF"}'));
 select pg_temp.t('mgr approves', true, pg_temp.put('holidays','h5','{"ok":{"by":"x","v":"y"}}'));
+select pg_temp.t('mgr rewrites a signed problem', false, pg_temp.put('problems','p1','{"d":"something else"}'));
 select pg_temp.t('mgr wipes history', false, pg_temp.put('days',:'t','{"h":{"z":null}}'));
 select pg_temp.t('mgr locks everyone out', false, pg_temp.put('team','tom','{"b":false}'));
 select pg_temp.t('mgr duplicate name', false, pg_temp.put('team','x1','{"n":"david"}'));
