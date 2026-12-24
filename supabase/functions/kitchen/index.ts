@@ -2,8 +2,13 @@ import { withSupabase } from 'npm:@supabase/server'
 import webpush from 'npm:web-push@3.6.7'
 import { handle } from './core.js'
 
-const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' }
-const reply = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+const ALLOWED = [/^https:\/\/jeremys-kitchen\.methodreform\.workers\.dev$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/]
+const corsFor = (req: Request) => {
+  const origin = req.headers.get('Origin') || ''
+  const allow = ALLOWED.some(r => r.test(origin)) ? origin : 'https://jeremys-kitchen.methodreform.workers.dev'
+  return { 'Access-Control-Allow-Origin': allow, 'Access-Control-Allow-Headers': 'authorization, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin' }
+}
+const reply = (req: Request, o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...corsFor(req), 'Content-Type': 'application/json' } })
 
 const run = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) => {
   try {
@@ -26,8 +31,21 @@ const run = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) => {
         } catch (e: any) { console.error('push', e?.statusCode); return e?.statusCode === 404 || e?.statusCode === 410 ? 'gone' : 'failed' }
       },
     }
-    return reply(await handle(await req.json(), { uid: ctx.userClaims.id, me, db, auth: db.auth.admin, push }))
-  } catch (e: any) { if (!e?.status) console.error(e); return reply({ error: e?.status ? e.message : 'Something went wrong.' }, e?.status || 500) }
+    const admin = db.auth.admin
+    const auth = {
+      createUser: (a: unknown) => admin.createUser(a),
+      updateUserById: (id: string, a: unknown) => admin.updateUserById(id, a),
+      deleteUser: (id: string) => admin.deleteUser(id),
+      async revokeSessions(id: string) {
+        const url = Deno.env.get('SUPABASE_URL'), key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+        if (url && key) {
+          await fetch(url + '/auth/v1/admin/users/' + id + '/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + key, apikey: key } }).catch(() => {})
+        }
+        await db.rpc('revoke_user_sessions', { p_uid: id })
+      },
+    }
+    return reply(req, await handle(await req.json(), { uid: ctx.userClaims.id, me, db, auth, push }))
+  } catch (e: any) { if (!e?.status) console.error(e); return reply(req, { error: e?.status ? e.message : 'Something went wrong.' }, e?.status || 500) }
 })
 
-export default { fetch: (req: Request) => req.method === 'OPTIONS' ? new Response('ok', { headers: cors }) : run(req) }
+export default { fetch: (req: Request) => req.method === 'OPTIONS' ? new Response('ok', { headers: corsFor(req) }) : run(req) }
