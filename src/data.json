@@ -2545,7 +2545,8 @@
   "Menus, specials, recipes or suppliers changed? Allergen info updated",
   "New starters are trained and on the team sheet",
   "Pest control visits and actions are up to date",
-  "Suppliers are delivering at the right temperature"
+  "Suppliers are delivering at the right temperature",
+  "BS EN 1276 / 13697 sanitiser is in stock, in date, and made up to the label"
  ],
  "lim": [
   [
@@ -2582,6 +2583,11 @@
    "Cold buffet or display",
    "8°C or below",
    "Can go above once, for up to 4 hours. Then bin it, or chill it if under 4 hours"
+  ],
+  [
+   "Dishwasher rinse",
+   "82°C or above for thermal disinfection",
+   "Wash again. If the rinse stays below 82°C, stop using it and call the engineer"
   ]
  ],
  "rules": [
@@ -2596,5 +2602,13 @@
   "Using the probe",
   "Cleaning and chemicals",
   "Shown the Playbook"
- ]
+ ],
+ "chem": {
+  "det": "Kitchen detergent",
+  "san": "Food-safe sanitiser marked BS EN 1276 and/or BS EN 13697",
+  "std": "BS EN 1276 / BS EN 13697",
+  "dil": "Make up to the dilution on the bottle. Never guess.",
+  "ct": "Leave on for 30 to 60 seconds, or as the label says",
+  "two": "Two-stage clean: 1. Remove loose dirt. 2. Wash with detergent and hot water. 3. Rinse. 4. Apply sanitiser and leave for the contact time. 5. Air dry, or rinse only if the label says so."
+ }
 }
