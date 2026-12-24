@@ -5,7 +5,8 @@ addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.al
 addEventListener('fetch', e => {
   const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin || !SHELL.includes(u.pathname)) return;
   // newest version if the signal answers within 4 seconds, otherwise the saved one
-  const net = fetch(e.request).then(r => { if (r.ok) { const c = r.clone(); e.waitUntil(caches.open(V).then(x => x.put(u.pathname, c))) } return r });
+  const net = fetch(e.request).then(r => { if (!r.ok) throw Error('bad'); const c = r.clone(); e.waitUntil(caches.open(V).then(x => x.put(u.pathname, c))); return r });
+  net.catch(() => {});
   const saved = () => caches.match(u.pathname);
   e.respondWith(Promise.race([net, new Promise((_, no) => setTimeout(no, 4000))]).catch(async () => (await saved()) || net));
 });

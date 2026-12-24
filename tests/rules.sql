@@ -28,6 +28,9 @@ select pg_temp.t('...signed as herself, server time', true, $q$do $x$ declare d 
 select pg_temp.t('staff unsigned tick', false, pg_temp.put('days',:'t','{"o1":true}'));
 select pg_temp.t('staff alters signed entry', false, pg_temp.put('days',:'t','{"o0":{"t":4}}'));
 select pg_temp.t('staff backfills last week', false, pg_temp.put('days',(:'t'::date-6)::text,'{"o0":{"by":"x"}}'));
+select pg_temp.t('staff backfills yesterday', false, pg_temp.put('days',(:'t'::date-1)::text,'{"o0":{"by":"x"}}'));
+select pg_temp.t('staff prefills tomorrow', false, pg_temp.put('days',(:'t'::date+1)::text,'{"o0":{"by":"x"}}'));
+select pg_temp.t('staff temp must be a number', false, pg_temp.put('days',:'t','{"f1_o":{"by":"x","t":"4"}}'));
 select pg_temp.t('staff edits rota', false, pg_temp.put('rota',:'mon','{"joanne_0":"OFF"}'));
 select pg_temp.t('staff edits team', false, pg_temp.put('team','joanne','{"b":true}'));
 select pg_temp.t('staff adds recipe', false, pg_temp.put('recipes','r1','{"n":"x"}'));
@@ -43,6 +46,8 @@ select pg_temp.t('staff logs food', true, pg_temp.put('logs',:'t','{"e":{"a":{"b
 select pg_temp.t('staff changes logged temp', false, pg_temp.put('logs',:'t','{"e":{"a":{"by":"x","t":80}}}'));
 select pg_temp.t('staff deletes log', false, pg_temp.put('logs',:'t','{"e":{"a":null}}'));
 select pg_temp.t('staff strikes out log', true, pg_temp.put('logs',:'t','{"e":{"a":{"void":{"by":"x"}}}}'));
+select pg_temp.t('staff cannot unvoid', false, pg_temp.put('logs',:'t','{"e":{"a":{"void":null}}}'));
+select pg_temp.t('void must be signed', false, pg_temp.put('logs',:'t','{"e":{"a":{"void":true}}}'));
 select pg_temp.t('staff writes history', true, pg_temp.put('days',:'t','{"h":{"z":{"by":"x","w":"y"}}}'));
 select pg_temp.t('staff wipes history', false, pg_temp.put('days',:'t','{"h":{"z":null}}'));
 select pg_temp.t('staff blanks all history', false, pg_temp.put('days',:'t','{"h":null}'));
@@ -53,6 +58,9 @@ select pg_temp.t('holiday pre-approved', false, pg_temp.put('holidays','h3',form
 select pg_temp.t('approves own holiday', false, pg_temp.put('holidays','h1','{"ok":{"by":"x","v":"y"}}'));
 select pg_temp.t('holiday in the past', false, pg_temp.put('holidays','h4',format('{"by":"x","t":"joanne","a":"%s","b":"%s"}',:'t'::date-3,:'t'::date)));
 select pg_temp.t('staff reads old records', false, 'select public.older(''2020-01-01'',''2030-01-01'')');
+update public.members set must_change=true where team_id='joanne';
+select pg_temp.t('push blocked until password changed', false, $$select public.push_on('https://fcm.googleapis.com/x','a','b')$$);
+update public.members set must_change=false where team_id='joanne';
 select pg_temp.t('problem logged', true, pg_temp.put('problems','p1','{"by":"x","w":"hot fridge","d":"moved","done":null}'));
 select pg_temp.t('problem rewritten', false, pg_temp.put('problems','p1','{"w":"nothing"}'));
 select pg_temp.t('problem sorted', true, pg_temp.put('problems','p1','{"done":{"by":"x"}}'));
@@ -63,6 +71,8 @@ select pg_temp.t('staff reopens day', false, pg_temp.put('days',:'t','{"lead":nu
 select pg_temp.act(3);
 select pg_temp.t('kitchen as David', true, pg_temp.put('logs',:'t','{"e":{"b":{"by":"David","k":"van"}}}'));
 select pg_temp.t('kitchen as Tom', false, pg_temp.put('logs',:'t','{"e":{"c":{"by":" tom ","k":"van"}}}'));
+select pg_temp.t('kitchen as a stranger', false, pg_temp.put('logs',:'t','{"e":{"d":{"by":"Morgan","k":"van"}}}'));
+select pg_temp.t('kitchen sees no holidays', true, $q$do $x$ begin if (select count(*) from jsonb_array_elements(public.pull()->'rows') x where x->>0='holidays')<>0 then raise 'leak'; end if; end $x$$q$);
 select pg_temp.t('kitchen edits rota', false, pg_temp.put('rota',:'mon','{"david_0":"OFF"}'));
 select pg_temp.t('kitchen holiday, right name', true, pg_temp.put('holidays','h5',format('{"by":"David","t":"david","a":"%s","b":"%s"}',:'t'::date+20,:'t'::date+20)));
 select pg_temp.t('kitchen holiday, wrong name', false, pg_temp.put('holidays','h6',format('{"by":"David","t":"jordan","a":"%s","b":"%s"}',:'t'::date+20,:'t'::date+20)));
@@ -71,7 +81,15 @@ select pg_temp.act(2); select pg_temp.t('staff only see own holidays', true, $q$
 select pg_temp.t('staff cancels own', true, pg_temp.put('holidays','h1','{"off":{"by":"x"}}'));
 -- management
 select pg_temp.act(1);
+select pg_temp.t('mgr cannot edit signed day', false, pg_temp.put('days',:'t','{"o5":{"by":"x"}}'));
+select pg_temp.t('mgr cannot overwrite signed tick', false, pg_temp.put('days',:'t','{"o0":{"by":"x"}}'));
 select pg_temp.t('mgr reopens day', true, pg_temp.put('days',:'t','{"lead":null,"h":{"q":{"by":"x","w":"reopened"}}}'));
+select pg_temp.t('reopen writes history', true, format($q$do $x$ declare d jsonb; begin select x->2->'h' into d from jsonb_array_elements(public.pull()->'rows') x where x->>0='days' and x->>1=%L; if d is null or not exists (select 1 from jsonb_each(d) e where e.value->>'w' like 'Cleared lead%%' or e.value->>'w'='reopened') then raise 'no history %%', d; end if; end $x$$q$, :'t'));
+select pg_temp.t('mgr rewrites signed problem with by', false, pg_temp.put('problems','p1','{"by":"x","d":"something else"}'));
+select pg_temp.t('problem done must be signed', false, pg_temp.put('problems','p1','{"done":true}'));
+select pg_temp.t('mgr edits checklists', true, pg_temp.put('plan','lists','{"op":[{"k":"o0","l":"Wash hands"}]}'));
+select pg_temp.t('stale lists rev rejected', false, $$select public.doc_put('plan','lists','{"op":[]}', 0)$$);
+select pg_temp.t('mgr older includes problems', true, format($q$do $x$ begin if not exists (select 1 from jsonb_array_elements(public.older(%L::date-1, %L::date+1)) x where x->>0='problems') then raise 'missing'; end if; end $x$$q$, :'t', :'t'));
 select pg_temp.t('mgr edits rota', true, pg_temp.put('rota',:'mon','{"david_0":"10:00-F","ed":{"by":"x"}}'));
 select pg_temp.t('mgr rota not a Monday', false, pg_temp.put('rota',(:'mon'::date+1)::text,'{"david_0":"OFF"}'));
 select pg_temp.t('mgr approves', true, pg_temp.put('holidays','h5','{"ok":{"by":"x","v":"y"}}'));

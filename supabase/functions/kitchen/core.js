@@ -9,6 +9,7 @@ export async function handle(b, { uid, me, db, auth, push }) {
   // changing your own password is the one thing you can do before you've changed it
   if (b.action === 'password') {
     if (!me) say(403, 'Not a member.');
+    if (me.kind === 'kitchen') say(403, 'The kitchen computer password is changed by management.');
     const p = String(b.password || ''); if (p.length < 8 || p.length > 72) say(400, 'At least 8 characters, chef.');
     const r = await auth.updateUserById(uid, { password: p }); if (r.error) say(400, r.error.message);
     ok(await db.from('members').update({ must_change: false }).eq('user_id', uid)); return { ok: true };
@@ -41,10 +42,14 @@ export async function handle(b, { uid, me, db, auth, push }) {
   if (b.action === 'reset') {
     const m = await find(); if (m.user_id === uid) say(400, 'Use Change password for your own.');
     const password = temp(), r = await auth.updateUserById(m.user_id, { password }); if (r.error) say(400, r.error.message);
+    if (auth.revokeSessions) await auth.revokeSessions(m.user_id);
+    else ok(await db.rpc('revoke_user_sessions', { p_uid: m.user_id }));
     ok(await db.from('members').update({ must_change: m.kind !== 'kitchen' }).eq('user_id', m.user_id)); return { email: m.email, password };
   }
   if (b.action === 'remove') {
     const m = await find(); if (m.user_id === uid) say(400, 'You can\'t remove yourself.');
+    if (auth.revokeSessions) await auth.revokeSessions(m.user_id);
+    else ok(await db.rpc('revoke_user_sessions', { p_uid: m.user_id }));
     const r = await auth.deleteUser(m.user_id); if (r.error) say(400, r.error.message); return { ok: true };
   }
   say(400, 'Unknown action.');
