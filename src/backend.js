@@ -59,19 +59,23 @@ function listen(run, f, sig, need) { let last = null, ok = !need, busy = false; 
 const doc = path => { const [col, id] = path.split('/'), e = () => cache[col]?.get(id); return {
   async get() { if (DATED[col]) await ensure(id.length === 7 ? id + '-01' : id); return snap(id, e()) }, onSnapshot: f => listen(e, x => f(snap(id, x)), x => String(x?.rev || 0)) } };
 const locked = (c, i) => (c === 'plan' && (i === 'lists' || i === 'shifts')) || c === 'allergens';
-const db = { doc, collection: c => query(c), span, async put(path, patch) { const [c, i] = path.split('/'), rev = locked(c, i) ? cache[c]?.get(i)?.rev : null, j = await rpc('doc_put', { p_col: c, p_id: i, p_patch: patch, ...(rev != null ? { p_rev: rev } : {}) }); if (put(c, i, j.data, j.rev)) fire() } };
+const db = { doc, collection: c => query(c), span, async put(path, patch) { const [c, i] = path.split('/'), rev = locked(c, i) ? cache[c]?.get(i)?.rev : null, j = await rpc('doc_put', { p_col: c, p_id: i, p_patch: patch, ...(rev != null ? { p_rev: rev } : {}), ...(JK.pin ? { p_pin: JK.pin } : {}) }); if (put(c, i, j.data, j.rev)) fire() } };
 const downloads = { async save({ filename, data }) { const u = URL.createObjectURL(data instanceof Blob ? data : new Blob([data])), a = document.createElement('a'); a.href = u; a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000) } };
 window.claude = { use: async n => n === 'db' ? (JK.me ? db : null) : n === 'downloads' ? downloads : null };
 const b64 = s => Uint8Array.from(atob((s + '==='.slice((s.length + 3) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 
 const JK = window.JK = {
-  ready, onnet() {}, onout() {}, onup() {}, async recheck() { const m = await rpc('me'); if (!m) return JK.onout(); if (up) meUp = m; else meBase = m }, get me() { return meUp || meBase }, get base() { return meBase }, get up() { return !!up }, mgr: () => !!(meUp || meBase)?.mgr,
+  ready, pin: '', pins: [], onnet() {}, onout() {}, onup() {}, async recheck() { const m = await rpc('me'); if (!m) return JK.onout(); if (up) meUp = m; else meBase = m }, get me() { return meUp || meBase }, get base() { return meBase }, get up() { return !!up }, mgr: () => !!(meUp || meBase)?.mgr,
+  async pinWho() { JK.pins = await rpc('pin_who') || []; return JK.pins },
+  async pinCheck(id, pin) { await rpc('pin_check', { p_team_id: id, p_pin: pin }); JK.pin = pin },
+  async pinSet(id, pin) { await rpc('pin_set', { p_team_id: id, p_pin: pin }); await JK.pinWho() },
+  async pinClear(id) { await rpc('pin_clear', { p_team_id: id }); await JK.pinWho() },
   async start() { if (!ready || !base) return null; meBase = await rpc('me'); if (!meBase) { await JK.out(); throw fail('That login isn\'t on the team any more.', 'auth') } if (!meBase.must_change) await fresh(); return meBase },
   async login(email, password, elevate) { let s; try { s = pack(await http('/auth/v1/token?grant_type=password', { body: { email: email.trim(), password } })) } catch (e) { throw e.status === 400 ? fail('Wrong email or password.') : e.status === 429 ? fail('Too many goes. Give it a minute.') : e }
     if (!elevate) { store.set(base = s); return JK.start() }
     const m = await http('/rest/v1/rpc/me', { body: {}, token: s.a }); if (!m?.mgr) { await http('/auth/v1/logout?scope=local', { token: s.a }).catch(() => {}); throw fail('That login isn\'t management.') } if (m.must_change) { await http('/auth/v1/logout?scope=local', { token: s.a }).catch(() => {}); throw fail('Log in on your own phone first and set your password.') } up = s; meUp = m; await fresh(); return m },
-  async drop() { if (!up) return; const t = up.a; up = meUp = null; http('/auth/v1/logout?scope=local', { token: t }).catch(() => {}); await fresh().catch(() => {}) },
-  async out() { const t = base?.a; base = up = meBase = meUp = null; store.set(null); cache = {}; loaded = false; if (t) await http('/auth/v1/logout?scope=local', { token: t }).catch(() => {}) },
+  async drop() { if (!up) return; const t = up.a; up = meUp = null; JK.pin = ''; http('/auth/v1/logout?scope=local', { token: t }).catch(() => {}); await fresh().catch(() => {}) },
+  async out() { const t = base?.a; base = up = meBase = meUp = null; JK.pin = ''; JK.pins = []; store.set(null); cache = {}; loaded = false; if (t) await http('/auth/v1/logout?scope=local', { token: t }).catch(() => {}) },
   async fn(action, a = {}) { return http('/functions/v1/kitchen', { body: { action, ...a }, token: await token() }) },
   async password(p, email) { await JK.fn('password', { password: p }); const s = pack(await http('/auth/v1/token?grant_type=password', { body: { email, password: p } })); if (up) up = s; else store.set(base = s); if (!up) await JK.start() },
   email() { try { return JSON.parse(atob(S().a.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).email } catch { return '' } },
